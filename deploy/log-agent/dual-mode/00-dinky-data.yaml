@@ -1,0 +1,12 @@
+# Only for an installation without a Dinky data volume. Reuse an existing claim if present.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dinky-data
+  namespace: dinky-system
+spec:
+  accessModes: [ReadWriteOnce]
+  # Set storageClassName here if the cluster has no default storage class.
+  resources:
+    requests:
+      storage: 5Gi

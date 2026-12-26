@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: dinky-log-config, namespace: dinky-system}
+data:
+  application-job-logs.yml: |
+    server:
+      port: ${DINKY_PORT:8888}
+    sa-token:
+      token-name: ${DINKY_TOKEN_NAME:dinky-token}

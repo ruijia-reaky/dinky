@@ -42,11 +42,10 @@ import {
 } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProCard, ProTable } from '@ant-design/pro-components';
-import { connect, useModel } from '@umijs/max';
+import { connect, history, useModel } from '@umijs/max';
 import { Button, Col, Empty, Flex, Radio, Splitter, Table, Tree } from 'antd';
 import Search from 'antd/es/input/Search';
 import { Key, useContext, useEffect, useRef, useState } from 'react';
-import { history } from 'umi';
 import EllipsisMiddle from '@/components/Typography/EllipsisMiddle';
 import { DataStudioState } from '@/pages/DataStudio/model';
 import { useRequest } from '@@/exports';
@@ -58,7 +57,12 @@ import { Topic, WsData } from '@/models/UseWebSocketModel';
 
 const { DirectoryTree } = Tree;
 
-const JobList = (props: connect) => {
+type JobListProps = Pick<DataStudioState, 'users'> &
+  Pick<SysConfigStateType, 'taskOwnerLockingStrategy'> &
+  Pick<ReturnType<typeof mapDispatchToProps>, 'queryUserData' | 'queryTaskOwnerLockingStrategy'>;
+
+const JobList = (props: JobListProps) => {
+  const [historyRows, setHistoryRows] = useState<Key[]>([]);
   const { users, queryUserData, taskOwnerLockingStrategy, queryTaskOwnerLockingStrategy } = props;
   const tableRef = useRef<ActionType>();
   const { statusFilter, setStatusFilter } = useContext<any>(DevopsContext);
@@ -195,7 +199,7 @@ const JobList = (props: connect) => {
 
   useEffect(() => {
     queryUserData({ id: getTenantByLocalStorage() });
-    queryTaskOwnerLockingStrategy();
+    queryTaskOwnerLockingStrategy('');
   }, []);
 
   const onChangeSearch = (e: any) => {
@@ -349,6 +353,8 @@ const JobList = (props: connect) => {
                   })
                 }
                 expandable={{
+                  expandedRowKeys: historyRows,
+                  onExpand: (open, record) => setHistoryRows(open ? [record.id] : []),
                   expandedRowRender: (record) => (
                     <JobHistoryList taskId={record.taskId} key={record.id} />
                   ),
@@ -358,6 +364,10 @@ const JobList = (props: connect) => {
                       key={`${record.id}_history`}
                       onClick={(e) => onExpand(record, e)}
                       title={l('devops.joblist.history')}
+                      aria-expanded={expanded}
+                      aria-label={l(
+                        expanded ? 'devops.historyLogs.fold' : 'devops.historyLogs.folder'
+                      )}
                       icon={<ClockCircleTwoTone twoToneColor={expanded ? '#52c41a' : '#4096ff'} />}
                     />
                   )

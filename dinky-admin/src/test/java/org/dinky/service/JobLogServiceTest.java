@@ -21,6 +21,7 @@ package org.dinky.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -36,6 +37,8 @@ import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,9 +64,13 @@ class JobLogServiceTest {
                 JobLogPod.class);
         TenantContextHolder.set(1);
         properties = new JobLogProperties();
+        properties.setEnabled(true);
+        properties.setNfsMount(java.nio.file.Paths.get("target", "test-nfs").toAbsolutePath().toString());
         pods = mock(JobLogPodMapper.class);
         instances = mock(JobInstanceMapper.class);
-        service = new JobLogService(properties, pods, instances, Runnable::run);
+        JobLogSettingsService settings = mock(JobLogSettingsService.class);
+        when(settings.current()).thenReturn(properties);
+        service = new JobLogService(settings, new JobLogNfsReader(), pods, instances, Runnable::run);
         JobInstance instance = new JobInstance();
         instance.setId(7);
         instance.setTenantId(1);
@@ -222,6 +229,151 @@ class JobLogServiceTest {
         }
     }
 
+    private void indexLocalFile() {
+        row.setFilesJson("[{\"name\":\"old.log\",\"size\":3,\"modified\":1,\"fileId\":\"7-81\"}]");
+    }
+
+    private AtomicInteger startAgent(int code, String fileId) {
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/download", exchange -> {
+            requests.incrementAndGet();
+            if (fileId != null) {
+                exchange.getResponseHeaders().set("ETag", "\"" + fileId + "\"");
+            }
+            if (code == 200) {
+                exchange.sendResponseHeaders(200, 3);
+                exchange.getResponseBody().write("old".getBytes(StandardCharsets.UTF_8));
+            } else {
+                exchange.sendResponseHeaders(code, -1);
+            }
+            exchange.close();
+        });
+        server.start();
+        return requests;
+    }
+
+    @Test
+    void readsTheIndexedLocalFileWithMatchingIdentity() throws Exception {
+        indexLocalFile();
+        AtomicInteger requests = startAgent(200, "7-81");
+        HttpURLConnection response = service.open(11, "old.log", 0, 0, "7-81");
+        try {
+            assertEquals("\"7-81\"", response.getHeaderField("ETag"));
+            assertEquals('o', response.getInputStream().read());
+            assertEquals(1, requests.get());
+        } finally {
+            response.disconnect();
+        }
+    }
+
+    @Test
+    void requestsOnlyTheSelectedBytesOrTailFromTheNode() throws Exception {
+        indexLocalFile();
+        AtomicReference<String> range = new AtomicReference<>();
+        server.createContext("/download", exchange -> {
+            range.set(exchange.getRequestHeaders().getFirst("Range"));
+            exchange.getResponseHeaders().set("ETag", "\"7-81\"");
+            exchange.getResponseHeaders().set("Content-Range", "bytes 1-2/3");
+            exchange.sendResponseHeaders(206, 2);
+            exchange.getResponseBody().write("ld".getBytes(StandardCharsets.UTF_8));
+            exchange.close();
+        });
+        server.start();
+        for (long offset : new long[] {1, -1}) {
+            HttpURLConnection response = service.open(11, "old.log", offset, 2, "7-81");
+            try {
+                assertEquals(offset < 0 ? "bytes=-2" : "bytes=1-2", range.get());
+                assertEquals(206, response.getResponseCode());
+                assertEquals("bytes 1-2/3", response.getHeaderField("Content-Range"));
+                assertEquals('l', response.getInputStream().read());
+                assertEquals('d', response.getInputStream().read());
+                assertEquals(-1, response.getInputStream().read());
+            } finally {
+                response.disconnect();
+            }
+        }
+    }
+
+    @Test
+    void staleFileIdIsRejectedBeforeAccessingAReplacement() {
+        indexLocalFile();
+        AtomicInteger requests = startAgent(200, "7-81");
+        HttpStatus status = assertThrows(ResponseStatusException.class, () -> service.open(11, "old.log", 0, 0, "7-80"))
+                .getStatus();
+        assertTrue(status == HttpStatus.CONFLICT || status == HttpStatus.GONE);
+        assertEquals(0, requests.get());
+    }
+
+    @Test
+    void refusesFileRotatedBetweenListingAndRead() {
+        indexLocalFile();
+        AtomicInteger requests = startAgent(200, "7-82");
+        HttpStatus status = assertThrows(ResponseStatusException.class, () -> service.open(11, "old.log", 0, 0, "7-81"))
+                .getStatus();
+        assertTrue(status == HttpStatus.CONFLICT || status == HttpStatus.GONE);
+        assertEquals(1, requests.get());
+    }
+
+    @Test
+    void missingAgentIdentityCannotBypassSnapshotCheckOnDownload() {
+        indexLocalFile();
+        startAgent(200, null);
+        HttpStatus status = assertThrows(ResponseStatusException.class, () -> service.download(11, "old.log"))
+                .getStatus();
+        assertTrue(status == HttpStatus.CONFLICT || status == HttpStatus.GONE);
+    }
+
+    @Test
+    void noAgentConfiguredCannotReadIndexedMetadataAsFileContent() {
+        properties.getAgents().clear();
+        properties.getNodeAgent().setEnabled(false);
+        assertEquals(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                assertThrows(ResponseStatusException.class, () -> service.download(11, "old.log"))
+                        .getStatus());
+    }
+
+    @Test
+    void agentErrorIsNotTreatedAsEmptyLog() {
+        AtomicInteger requests = startAgent(503, null);
+        assertEquals(
+                HttpStatus.BAD_GATEWAY,
+                assertThrows(ResponseStatusException.class, () -> service.download(11, "old.log"))
+                        .getStatus());
+        assertEquals(1, requests.get());
+    }
+
+    @Test
+    void unsatisfiableRangeReturns416() {
+        indexLocalFile();
+        startAgent(416, "7-81");
+        assertEquals(
+                HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+                assertThrows(ResponseStatusException.class, () -> service.open(11, "old.log", 9, 1, "7-81"))
+                        .getStatus());
+    }
+
+    @Test
+    void invalidPathsAndUnauthorizedInstancesCannotReachNode() {
+        indexLocalFile();
+        AtomicInteger requests = startAgent(200, "7-81");
+        for (String path : new String[] {"../other.log", "folder\\old.log", "old.log\r\n", "unknown.log"}) {
+            assertThrows(ResponseStatusException.class, () -> service.open(11, path, 0, 0, "7-81"));
+        }
+        TenantContextHolder.clear();
+        assertEquals(
+                HttpStatus.FORBIDDEN,
+                assertThrows(ResponseStatusException.class, () -> service.open(11, "old.log", 0, 0, "7-81"))
+                        .getStatus());
+        TenantContextHolder.set(2);
+        when(instances.selectOne(any())).thenReturn(null);
+        assertEquals(
+                HttpStatus.NOT_FOUND,
+                assertThrows(ResponseStatusException.class, () -> service.open(11, "old.log", 0, 0, "7-81"))
+                        .getStatus());
+        assertEquals(0, requests.get());
+    }
+
     @Test
     void retainsSnapshotWhenNodeDirectoryHasBeenCleaned() {
         server.createContext("/logs", exchange -> {
@@ -231,6 +383,39 @@ class JobLogServiceTest {
         server.start();
         JobLogPod result = service.list(7).get(0);
         assertEquals("MISSING", result.getAccessStatus());
+        assertEquals("old.log", result.getFiles().get(0).getName());
+    }
+
+    @Test
+    void listingWithKnownAddressSkipsExecutionLookup() {
+        properties.getAgents().clear();
+        properties.getNodeAgent().setEnabled(true);
+        properties.getNodeAgent().setPort(server.getAddress().getPort());
+        properties.getNodeAgent().setToken("test-token");
+        row.setHostIp("127.0.0.1");
+        server.createContext("/logs", exchange -> {
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        server.start();
+        JobLogPod result = service.list(7, instance -> {
+            throw new AssertionError("Listing must not query job details for known addresses");
+        }).get(0);
+        assertEquals("MISSING", result.getAccessStatus());
+        assertEquals("old.log", result.getFiles().get(0).getName());
+    }
+
+    @Test
+    void missingNodeMetadataKeepsIndexedFilesWhenClusterConfigIsGone() {
+        properties.getAgents().clear();
+        properties.getNodeAgent().setEnabled(true);
+        java.util.concurrent.atomic.AtomicInteger lookups = new java.util.concurrent.atomic.AtomicInteger();
+        JobLogPod result = service.list(7, instance -> {
+            lookups.incrementAndGet();
+            throw new IllegalStateException("Historical cluster removed");
+        }).get(0);
+        assertEquals(1, lookups.get());
+        assertEquals("ADDRESS_MISSING", result.getAccessStatus());
         assertEquals("old.log", result.getFiles().get(0).getName());
     }
 
@@ -380,5 +565,41 @@ class JobLogServiceTest {
                         .build());
         service.repairNodeAddresses(7, client);
         assertEquals("10.0.0.3", row.getHostIp());
+    }
+
+    @Test
+    void replacementPodsKeepTheirActualVolumeAndOriginalPathAcrossModeChanges() {
+        row.setApplicationId("meter");
+        row.setPodUid("uid2");
+        row.setPodName("meter-tm");
+        row.setNamespace("test");
+        io.fabric8.kubernetes.api.model.PodBuilder pod = new io.fabric8.kubernetes.api.model.PodBuilder()
+                .withNewSpec().addNewContainer().withName("flink-main-container")
+                .addNewVolumeMount().withName("dinky-job-logs").withMountPath("/opt/flink/log")
+                .withSubPathExpr("older/$(DINKY_LOG_NS)/$(DINKY_LOG_APP)/$(DINKY_LOG_UID)_$(DINKY_LOG_POD)")
+                .endVolumeMount().endContainer().addNewVolume().withName("dinky-job-logs")
+                .withNewPersistentVolumeClaim().withClaimName("flink-logs")
+                .endPersistentVolumeClaim().endVolume().endSpec();
+        properties.setMode("AGENT");
+        properties.setNfsSubdir("new");
+        service.assignStorage(row, pod.build(), properties);
+        org.junit.jupiter.api.Assertions.assertEquals("NFS", row.getStorageMode());
+        org.junit.jupiter.api.Assertions.assertEquals("older/test/meter/uid2_meter-tm", row.getRelativeDir());
+        properties.setMode("NFS");
+        properties.setDirectoryTemplate("new/{uid}");
+        pod.editSpec().editFirstVolume().withName("logs").withPersistentVolumeClaim(null)
+                .withNewHostPath().withPath("/old-logs").endHostPath().endVolume()
+                .editFirstContainer().editFirstVolumeMount().withName("logs")
+                .withSubPathExpr("$(APP_ID)/$(POD_UID)_$(POD_NAME)").endVolumeMount().endContainer().endSpec();
+        service.assignStorage(row, pod.build(), properties);
+        org.junit.jupiter.api.Assertions.assertEquals("AGENT", row.getStorageMode());
+        org.junit.jupiter.api.Assertions.assertEquals("/old-logs/meter/uid2_meter-tm", row.getHostLogDir());
+    }
+
+    @Test
+    void disabledStorageDoesNotExposeCachedFiles() {
+        properties.setEnabled(false);
+        assertThrows(ResponseStatusException.class, () -> service.list(7));
+        assertThrows(ResponseStatusException.class, () -> service.download(11, "old.log"));
     }
 }

@@ -1,0 +1,31 @@
+# Replace server/path here AND in 05-dinky-nfs.patch.yaml with the SAME dedicated NFS export.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: dinky-flink-logs
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: flink-apps
+    name: flink-logs
+  nfs:
+    server: nfs.example.invalid
+    path: /exports/flink-logs
+    readOnly: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: flink-logs
+  namespace: flink-apps
+spec:
+  storageClassName: ""
+  volumeName: dinky-flink-logs
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 100Gi

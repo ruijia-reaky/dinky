@@ -52,7 +52,7 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class JobLogExecutionService {
-    private final JobLogProperties properties;
+    private final JobLogSettingsService settings;
     private final JobLogPodMapper mapper;
     private final JobLogService logs;
 
@@ -75,6 +75,7 @@ public class JobLogExecutionService {
     }
 
     public Observation observe(JobInfoDetail info) {
+        JobLogProperties properties = settings.current();
         Observation result = new Observation();
         result.setSavedJobId(info.getInstance().getJid());
         result.setSavedStatus(info.getInstance().getStatus());
@@ -98,8 +99,8 @@ public class JobLogExecutionService {
             if (gateway.getFlinkConfig() != null)
                 options.putAll(gateway.getFlinkConfig().getConfiguration());
             String namespace = options.getOrDefault("kubernetes.namespace", "default");
-            String application = options.getOrDefault(
-                    "kubernetes.cluster-id", info.getClusterInstance().getName());
+            String application = JobLogPodTemplate.application(gateway,
+                    options.getOrDefault("kubernetes.cluster-id", info.getClusterInstance().getName()));
             result.setApplicationId(application);
             Config config =
                     k8s.getKubeConfig() == null || k8s.getKubeConfig().trim().isEmpty()

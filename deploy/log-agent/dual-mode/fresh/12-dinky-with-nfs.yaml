@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: dinky, namespace: dinky-system}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: dinky-offline}
+  template:
+    metadata:
+      labels: {app: dinky-offline}
+    spec:
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      serviceAccountName: dinky
+      securityContext: {fsGroup: 9999}
+      initContainers:
+        - name: prepare-data
+          image: dinky-offline:1.2.4-dual-logs
+          imagePullPolicy: Never
+          command: [/bin/sh, -ec]
+          args: ['mkdir -p /workspace/logs /workspace/tmp /workspace/customJar /workspace/data; chown 9999:9999 /workspace/logs /workspace/tmp /workspace/customJar /workspace/data']
+          securityContext: {runAsUser: 0}
+          volumeMounts:
+            - {name: data, mountPath: /workspace}
+      containers:
+        - name: dinky
+          image: dinky-offline:1.2.4-dual-logs
+          imagePullPolicy: Never
+          securityContext: {runAsUser: 9999, runAsGroup: 9999, allowPrivilegeEscalation: false}
+          args: ['--server.port=8888', '--server.address=0.0.0.0', '--spring.config.additional-location=file:/run/dinky/application-job-logs.yml']
+          envFrom:
+            - secretRef: {name: dinky-runtime}
+          env:
+            - name: DINKY_JOBLOGS_INITIMAGE
+              value: flink-offline:1.18.1-dinky124-run-batches
+            - name: DINKY_JOBLOGS_INITPULLPOLICY
+              value: Never
+            - name: DINKY_LOG_SETTINGS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: dinky-log-settings-key
+                  key: DINKY_LOG_SETTINGS_KEY
+                  optional: true
+            - {name: TZ, value: Asia/Shanghai}
+            - {name: DB_ACTIVE, value: mysql}
+            - {name: DINKY_PORT, value: '8888'}
+            - {name: DINKY_TOKEN_NAME, value: 'dinky124-token'}
+            - {name: JAVA_TOOL_OPTIONS, value: '-Xms256m -Xmx1536m -Duser.timezone=Asia/Shanghai'}
+            - {name: DINKY_EXTRA_CLASSPATH, value: '/opt/dinky/lib/log4j-slf4j-impl-2.19.0.jar:/opt/dinky/lib/log4j-api-2.19.0.jar:/opt/dinky/lib/log4j-core-2.19.0.jar:/opt/dinky/lib/okio-2.8.0.jar:/opt/dinky/lib/okhttp-4.9.3.jar:/opt/dinky/extends/flink1.18/dinky/dinky-client-1.18-1.2.4.jar'}
+          ports:
+            - {name: http, containerPort: 8888}
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 250m, memory: 768Mi}
+            limits: {cpu: '2', memory: 2Gi}
+          volumeMounts:
+            - name: flink-logs-readonly
+              mountPath: /mnt/flink-logs
+              readOnly: true
+            - {name: config, mountPath: /run/dinky, readOnly: true}
+            - {name: data, mountPath: /opt/dinky/logs, subPath: logs}
+            - {name: data, mountPath: /opt/dinky/tmp, subPath: tmp}
+            - {name: data, mountPath: /opt/dinky/customJar, subPath: customJar}
+            - {name: data, mountPath: /opt/dinky/data, subPath: data}
+      volumes:
+        - name: flink-logs-readonly
+          nfs:
+            server: nfs.example.invalid
+            path: /exports/flink-logs
+            readOnly: true
+        - name: config
+          configMap: {name: dinky-log-config}
+        - name: data
+          persistentVolumeClaim: {claimName: dinky-data}

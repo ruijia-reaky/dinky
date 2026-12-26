@@ -45,11 +45,27 @@ class LogAgentTest(unittest.TestCase):
         self.thread.join()
         self.directory.cleanup()
 
-    def request(self, route, token=None, **query):
+    def request(self, route, token=None, byte_range=None, **query):
         request = Request("http://127.0.0.1:%s%s?%s" %
                           (self.server.server_port, route, urlencode(query)))
         request.add_header("Authorization", "Bearer " + (token or self.token))
+        if byte_range:
+            request.add_header("Range", byte_range)
         return urlopen(request, timeout=5)
+
+    def test_range_and_tail(self):
+        args = dict(directory=self.relative, file="flink.log")
+        with self.request("/logs", directory=self.relative) as response:
+            identity = json.load(response)[0]["fileId"]
+        with self.request("/download", byte_range="bytes=1-123", **args) as response:
+            self.assertEqual(206, response.status)
+            self.assertEqual(self.payload[1:124], response.read())
+            self.assertEqual('"'+identity+'"', response.headers["ETag"])
+            self.assertEqual("bytes 1-123/%d" % len(self.payload), response.headers["Content-Range"])
+        with self.request("/download", byte_range="bytes=-31", **args) as response:
+            self.assertEqual(self.payload[-31:], response.read())
+        self.assert_status(416, "/download", byte_range="bytes=99999999-", **args)
+        self.assert_status(400, "/download", byte_range="bytes=0-3,6-8", **args)
 
     def assert_status(self, status, route, **query):
         with self.assertRaises(HTTPError) as caught:

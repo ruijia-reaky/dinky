@@ -1,9 +1,12 @@
 # Dinky Application 历史日志
 
-执行记录保存每个 JM/TM 的 Pod UID、节点和宿主机目录。页面展示文件名、大小、复制路径与下载入口。
-下载从节点的只读文件服务流式传输，不依赖旧 Flink REST 服务或 Kubernetes Pod 的存在。
+**1.2.4 双模式版** 支持在「配置中心 → 全局配置 → 历史日志」选择 Agent 或 NFS。请先阅读[已有 Dinky 增量接入](dual-mode/existing/README.md)、[双模式接入与切换](dual-mode/README.md)或[从零创建 Kubernetes 资源](dual-mode/fresh/README.md)。下文保留旧版手动部署 Agent 的兼容说明。
 
-## 部署
+执行记录保存每个 JM/TM 的 Pod UID、节点、来源及目录。页面展示日志文件、启动批次、预览与下载入口。读取通过节点 Agent 或只读共享卷完成，原 Flink REST 服务和 Pod 退出后仍可查阅留存的文件。
+
+请先核对 [1.2.4 运行依赖](README.1.2.4.md)及[历史日志使用与验收步骤](Dinky-1.2.4-历史日志使用与验收.md)。本分支提供源码和模板，需自行构建镜像。下文的早期测试记录仅覆盖旧版 Agent 功能。
+
+## 旧版手动部署 Agent
 
 1. 编译并部署包含本次修改的 Dinky。Flyway 自动建立 `dinky_job_log_pod`；MySQL、PostgreSQL 和 H2 脚本均已提供。
 2. 每个可能运行 Flink Pod 的节点使用 Python 3 部署 `log_agent.py`；只有 Python 2 的旧机器可通过 Python 3 容器运行文件服务。
@@ -21,6 +24,8 @@ Kubernetes 采集凭据沿用该次提交的 GatewayConfig/kubeconfig，至少�
 Operator 模式同样使用上述索引和节点 Agent。需要确认 Operator 生成的 `log4j-console.properties` 使用追加写入并保留轮转文件，参考 [Operator Helm 日志覆盖示例](operator-values.example.yaml)。Operator 1.9.0 的测试默认配置存在 `appender.rolling.append=false`：实际测试中，取消和删除资源后可能只保留约 1 KB 退出日志。仅验证下载接口返回成功不能证明完整运行正文仍保留。
 
 在 Operator Helm values 中追加 `appender.rolling.append=true` 和启动轮转策略，按原有发布流程更新并确认控制器读取到新配置，再重新提交 Application。不要把已有日志覆盖掉后再期待本功能恢复正文。其他版本先核对实际 appender 名称和日志配置，保留现有权限、网络及 webhook 设置。
+
+1.3.0 开发分支的早期 Agent 测试记录（不含本次 1.2.4 双模式版）
 
 已验证 Operator 1.9.0 + Flink 1.18.1、单节点 ClusterIP：通过 Dinky 提交，JM/TM 建立历史索引，取消并删除 FlinkDeployment/Pod 后，运行期间保存的日志原文仍完整包含在下载结果中。NodePort 与多物理节点不在该次验收范围。
 
@@ -51,6 +56,8 @@ Operator 模式同样使用上述索引和节点 Agent。需要确认 Operator �
 5. 重启 Dinky，确认旧索引可从数据库恢复并继续下载。
 6. 停止 Agent、删除测试日志或模拟跨租户请求，确认页面状态和访问控制符合预期。
 
+1.3.0 开发分支的早期 Agent 测试记录（不含本次 1.2.4 双模式版）
+
 已完成 Flink 1.18.1 单节点 Kubernetes Application 端到端验证：作业失败和 Pod 自动删除后下载、Dinky 重启后下载、同名应用多次执行隔离、1 JM + 2 TM、真实空闲 TM，以及 UID 下划线目录回退。下载与宿主机文件做内容校验，浏览器实际保存由人工确认通过，自动化下载完成事件未捕获。Java 服务测试 7 项通过，Linux Agent 测试 7 项通过，前端生产构建通过。MySQL、PostgreSQL 16、H2 的建表及中文注释 SQL 均已执行验证；尚未验证跨物理节点调度。
 
 ## 源码入口与迁移
@@ -71,14 +78,18 @@ Operator 模式同样使用上述索引和节点 Agent。需要确认 Operator �
 
 三种数据库都提供 `V20261022.1.3.0__job_log_pod.sql` 建表和 `V20261022.1.3.1__job_log_pod_comments.sql` 中文表/字段注释迁移。后者单独追加，避免修改已经执行的建表迁移校验值。唯一键为 `(tenant_id, job_instance_id, pod_uid)`。
 
+双模式版还需使用本分支的生命周期迁移及 `V20261024.1.3.3__job_log_settings.sql`。版本号属于迁移脚本，应用仍为 1.2.4。
+
 沿用项目现有 Flyway 配置进行增量升级，不要手工写入迁移历史或删除历史校验记录。MySQL/PostgreSQL 的 `R20261022.1.3.0__job_log_pod.sql` 是项目既有命名约定下的人工回退参考，会删除本功能索引；正常升级不要执行。原始宿主机日志不受回退 SQL 影响。
 
-## DaemonSet 自动部署
+## 手动配置 Agent 的 DaemonSet
+
+以下方案与 [双模式 DaemonSet](dual-mode/03-agent-daemonset.yaml) 使用相同的宿主机端口。每个节点只部署一套，升级时保留原 Secret 和端口映射。
 
 `Dockerfile` 将 Python 3 和 Agent 一起打包，节点无需安装 Python。`daemonset.yaml` 在每个符合条件的 Linux 节点启动一个 Agent；新增节点也由 Kubernetes 自动调度。镜像需发布到节点可访问的私有仓库，或预先导入所有节点（包括后续新增节点）。
 
 ```sh
-docker build -t dinky-log-agent:1.3.0 .
+docker build -t dinky-log-agent:1.2.4-range1 .
 kubectl create namespace dinky-log-agents
 # token 文件应包含至少 32 个随机字符；不要将文件提交到版本库。
 kubectl -n dinky-log-agents create secret generic dinky-log-agent-token --from-file=token=./token
@@ -93,7 +104,7 @@ Agent 只读挂载节点 `/data/flink-logs`，以 UID/GID 65532、补充组 9999
 
 私有仓库部署时，修改 `image`，并在 `dinky-log-agents` 命名空间创建镜像拉取 Secret，在 Pod spec 添加 `imagePullSecrets`。每个节点需信任仓库 CA。详见 `../docker/README.history-logs.md`。验证私有仓库时可暂用 `imagePullPolicy: Always` 强制检查清单认证，生产结合不可变标签或 digest 管理。
 
-启用 `application-job-logs.example.yml` 的 `node-agent.enabled` 并设置相同 Token 后，Dinky 使用采集时保存的 Pod `hostIP:18090` 自动访问对应节点；无需逐台维护地址。原有 `agents` 显式配置优先，适用于地址映射、TLS 代理或节点 IP 变化。节点 IP 变化后，旧记录仍指向旧 IP，须提供显式映射或集中归档。
+启用 `application-job-logs.example.yml` 的 `node-agent.enabled` 并设置相同 Token 后，Dinky 使用采集时保存的 Pod `hostIP:18090` 自动访问对应节点。原有 `agents` 显式配置优先，适用于地址映射、TLS 代理或节点 IP 变化。节点 IP 变化后，旧记录仍指向旧 IP，请配置显式映射并确认目标节点保留了原目录。
 
 DaemonSet 只管理加入该 Kubernetes 集群且满足选择器、污点和资源约束的节点；不会自动把其他物理机加入集群。控制节点常见污点已兼容，自定义污点需按实际情况补充 tolerations。日志仍保存在节点磁盘，删除 Agent Pod 不删除日志；节点丢失或磁盘清理后无法靠 DaemonSet 恢复。
 
@@ -105,7 +116,7 @@ DaemonSet 只管理加入该 Kubernetes 集群且满足选择器、污点和资�
 目录规则本身以 Pod UID 隔离；同一 Pod 内的容器重启沿用目录，保留程度取决于 Flink 的日志轮转配置。
 本功能展示关联进程日志，不会将多个作业混写的日志切分成单独作业日志。
 
-当前方案部署成本较低，满足 Pod 删除后从原节点下载。生产要求包括节点/磁盘故障后也能下载时，建议节点 Agent 持续归档到现有 S3/HDFS 等集中存储，并保存归档对象键与上传状态；不要仅在作业结束时上传，也不要把日志文件放入 MySQL。
+在 AGENT 模式下，文件列表、预览、单文件下载和打包下载都通过原节点 Agent 读取。数据库仅存储索引和最近一次成功获取的文件信息。节点不可达时保留列表，待节点恢复后刷新。Dinky 不清理日志原件，节点磁盘容量和日志轮转需由运维侧管理。
 
 ## Independent JVM run batches (optional Flink image)
 
@@ -127,11 +138,11 @@ Exit status is shown only when Kubernetes evidence was captured. Missing events 
 
 ## 重启后的执行与日志状态
 
-历史日志窗口查询 `/api/jobInstance/logFiles/execution?jobInstanceId=...`，独立展示原执行的 Job ID、原状态及当前 Application 的作业列表。只有当前 JM Pod UID 与该执行已采集的 JM UID 相符时才展示关联结果；同名 Application 重新提交但缺少身份依据时返回 `APPLICATION_UNVERIFIED`。因此这是保守的同部署观察，不是任意新 Pod 的自动认领。多作业 Application 展示全部作业，不选择第一项覆盖原记录。旧执行 Job ID、终态和日志索引不会被新 Job ID 替换。
+历史日志窗口直接显示本次执行的文件列表。需要核对当前 Application 时，可单独调用 `/api/jobInstance/logFiles/execution?jobInstanceId=...`。只有当前 JM Pod UID 与该执行已采集的 JM UID 相符时才返回关联结果。同名 Application 缺少身份依据时返回 `APPLICATION_UNVERIFIED`。接口保留原执行的 Job ID、状态和日志索引。
 
-无 HA 的 Native Application 在 JM 重启后可能重新执行入口并产生新 Job ID。`JOB_ID_CHANGED` 只表示观察到不同 ID，不证明 checkpoint 恢复。当前观察在打开日志窗口时按刷新设置查询，不自动创建新的 Dinky 提交记录，也不改变原执行的 UNKNOWN 状态。接口不可达时只展示查询不可用，不据此判断失败或结束。
+无 HA 的 Native Application 在 JM 重启后可能重新执行入口并产生新 Job ID。`JOB_ID_CHANGED` 只表示观察到不同 ID，无法据此判定是否从 checkpoint 恢复。查询不会创建新的提交记录或改变原执行的 UNKNOWN 状态。
 
-Pod 已调度但尚未分配 hostIP 时，后续采集会补齐非空地址。打开窗口查询当前执行时，可通过该次提交的 kubeconfig 对缺失 IP 的旧记录按节点名补查 InternalIP；此能力需要额外的集群级 `nodes get` 权限，以及该命名空间的 `services get`、`pods list` 权限。Node 权限不足不影响已有地址的下载，地址仍缺失时显示“节点地址缺失”。仅补缺失地址，不覆盖历史非空地址；节点 IP 改变时使用显式 Agent 映射。节点同名重建不能恢复原节点磁盘数据。
+Pod 已调度但尚未分配 hostIP 时，后续采集会补齐地址。启用节点 Agent 后，查询文件列表时仅对缺少 IP 且没有显式 Agent 映射的旧记录，使用该次提交的 kubeconfig 按节点名补查 InternalIP。补查需要集群级 `nodes get` 权限。缺少权限时仍可查看已索引的文件，已有地址的下载不受影响。节点 IP 改变时使用显式 Agent 映射。节点同名重建不能恢复原节点磁盘数据。
 
 文件服务确认目录不存在且最后生命周期为 Pending、没有已采集运行/退出证据和已知文件时，显示“未观察到启动”；其他 404 显示“目录不存在”。这不等于证明从未启动，短暂运行可能被采样漏掉。初始化容器的状态与原因保存在 lifecycle_json 并展示在详情中。没有 Agent 映射时仍可查看路径，推算路径不保证实际存在。
 
@@ -139,8 +150,8 @@ Pod 已调度但尚未分配 hostIP 时，后续采集会补齐非空地址。�
 
 HA 配置依据：[Apache Flink 1.18 Kubernetes HA Services](https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/deployment/ha/kubernetes_ha/)。
 
-主列表保留独立的 Flink Job ID 和状态列，按已保存执行记录显示；当前 Application 与旧执行的对照仍在历史日志窗口。主列表移除原每 5 秒整表重载定时器，使用工具栏手动刷新；历史日志窗口自身的刷新开关保持不变。
+主列表保留独立的 Flink Job ID 和状态列，可使用工具栏手动刷新。历史日志窗口可单独开启每 5 秒刷新文件列表，预览或查看详情时暂停刷新。
 
 ## 离线打包与 Kubernetes 部署
 
-完整模板、公用 `.env.example`、每节点导入脚本及中文使用手册见 [deploy/offline](../offline/README.md)，从源码构建和打包见 [BUILD.md](../offline/BUILD.md)。真实 `.env` 与镜像归档不提交仓库。
+早期 Agent 模板、公用 `.env.example`、每节点导入脚本及中文使用手册见 [deploy/offline](../offline/README.md)，从源码构建和打包见 [BUILD.md](../offline/BUILD.md)。真实 `.env` 与镜像归档不提交仓库。

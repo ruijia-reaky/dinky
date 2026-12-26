@@ -14,13 +14,15 @@ The main development branch for this feature remains `feature/1.3.0-application-
 
 Back up the company database and test with a separate copy and an isolated Dinky instance first. Build all Dinky modules from this branch; do not mix 1.3.0 backend JARs with a 1.2.4 distribution. Use frontend assets built from this branch. Review all company-specific patches before combining them with this backport.
 
-Use the migration scripts under `dinky-admin/src/main/resources/db/migration/<database>/` through the installation's existing migration process. Check schema-history entries and existing tables before applying anything manually; do not rerun initialization or downgrade scripts against an existing database. The new table and lifecycle column are additive.
+Use the migration scripts under `dinky-admin/src/main/resources/db/migration/<database>/` through the installation's existing migration process. Check schema-history entries and existing tables before applying anything manually; do not rerun initialization or downgrade scripts against an existing database. In addition to the Pod index and lifecycle field, check the job log settings and storage location migration `V20261024.1.3.3__job_log_settings.sql` before enabling dual mode.
 
-Follow `README.md` for log mounts, Agent configuration and permissions. Historical logs are supported only for Kubernetes Application and Kubernetes Application Operator. Other modes hide the button. Without an Agent, recorded node and directory metadata remain available, but live file discovery and downloads are unavailable.
+Build the new images locally and follow the [dual-mode guide](dual-mode/README.md) for log mounts, security settings and permissions. Historical logs are supported only for Kubernetes Application and Kubernetes Application Operator. Other modes hide the button. AGENT needs the original node Agent for file access. NFS reads from a read-only share and does not require an Agent. Keep original sources available when changing the default for future submissions.
 
 Before production use, verify both Application modes, job termination and restarts, multiple TaskManagers, rotated logs, download authorization, UID separators and the company's existing submission modes. Successful compilation and unit tests do not replace deployment validation.
 
-## Backport validation
+## Earlier 1.2.4 Agent-only validation
+
+These results predate the dual-mode backport. Validate the new build separately using the [deployment checklist](dual-mode/VALIDATION.md).
 
 The Java 11 / Flink 1.18.1 Admin reactor build passed with 21 selected tests (log service, Operator status, SQL resource ownership, status transitions and shared archive configuration). The frontend production build and formatting checks for the historical log components passed. The old Spotless plugin could not resolve the Git worktree, so its check and Maven Enforcer were skipped; this is not a claim that all CI checks passed.
 

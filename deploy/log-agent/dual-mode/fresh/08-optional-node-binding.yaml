@@ -1,0 +1,6 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: 'dinky-system-log-node-reader'}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: 'dinky-system-log-node-reader'}
+subjects:
+  - {kind: ServiceAccount, name: dinky, namespace: dinky-system}

@@ -37,7 +37,7 @@ spec:
       containers:
         - name: agent
           # Build and import locally, or replace with your private registry image/digest.
-          image: dinky-log-agent:1.3.0
+          image: dinky-log-agent:1.2.4-range1
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

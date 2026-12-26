@@ -1,0 +1,28 @@
+# Strategic merge patch for an EXISTING Deployment dinky in namespace dinky-system.
+# Preserve its database, configuration, RBAC, probes, service and any other volume mounts.
+spec:
+  template:
+    spec:
+      containers:
+        - name: dinky
+          image: dinky-offline:1.2.4-dual-logs
+          imagePullPolicy: Never
+          env:
+            - name: DINKY_JOBLOGS_INITIMAGE
+              value: flink-offline:1.18.1-dinky124-run-batches
+            - name: DINKY_JOBLOGS_INITPULLPOLICY
+              value: Never
+            - name: DINKY_LOG_SETTINGS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: dinky-log-settings-key
+                  key: DINKY_LOG_SETTINGS_KEY
+                  optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /opt/dinky/data
+              subPath: data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: dinky-data
