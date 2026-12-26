@@ -26,7 +26,7 @@ import { Jobs } from '@/types/DevOps/data.d';
 import { l } from '@/utils/intl';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProTable } from '@ant-design/pro-components';
-import { Typography } from 'antd';
+import { Button, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import HistoryLogs from './HistoryLogs';
 
@@ -84,9 +84,15 @@ const JobHistoryList = (props: HistoryProps) => {
         ...(record.type === RUN_MODE.KUBERNETES_APPLICATION ||
         record.type === RUN_MODE.KUBERNETES_APPLICATION_OPERATOR
           ? [
-              <Link onClick={() => setLogInstanceId(record.id)} key='history-logs'>
+              <Button
+                type='link'
+                size='small'
+                style={{ padding: 0 }}
+                onClick={() => setLogInstanceId(record.id)}
+                key='history-logs'
+              >
                 {l('devops.historyLogs.title')}
-              </Link>
+              </Button>
             ]
           : [])
       ]

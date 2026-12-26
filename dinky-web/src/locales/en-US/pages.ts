@@ -18,6 +18,28 @@
  */
 
 export default {
+  'devops.historyLogs.back': 'Back to list',
+  'devops.historyLogs.expand': 'Full screen',
+  'devops.historyLogs.restore': 'Exit full screen',
+  'devops.historyLogs.close': 'Close log history',
+  'devops.historyLogs.updated': 'Updated',
+  'devops.historyLogs.auto': 'Refresh every 5s',
+  'devops.historyLogs.find': 'Search file, Pod, run or node',
+  'devops.historyLogs.clear': 'Clear selection',
+  'devops.historyLogs.batchLimit': 'Max 20 files / 500 MiB',
+  'devops.historyLogs.batch': 'Download ZIP',
+  'devops.historyLogs.results': '{count} matching entries',
+  'devops.historyLogs.preview': 'Preview',
+  'devops.historyLogs.details': 'Details',
+  'devops.historyLogs.prev': 'Previous log',
+  'devops.historyLogs.next': 'Next log',
+  'devops.historyLogs.switch': 'Switch log file',
+  'devops.historyLogs.location': 'File location and access',
+  'devops.historyLogs.execution': 'Pod and run',
+  'devops.historyLogs.lifecycle': 'Container status and exits',
+  'devops.historyLogs.searchText': 'Search this segment, Enter for next',
+  'devops.historyLogs.folder': 'Show execution history',
+  'devops.historyLogs.fold': 'Hide execution history',
   'devops.historyLogs.title': 'Historical logs',
   'devops.historyLogs.refresh': 'Refresh files',
   'devops.historyLogs.help':

@@ -18,6 +18,28 @@
  */
 
 export default {
+  'devops.historyLogs.back': '返回列表',
+  'devops.historyLogs.expand': '全屏查看',
+  'devops.historyLogs.restore': '退出全屏',
+  'devops.historyLogs.close': '关闭历史日志',
+  'devops.historyLogs.updated': '更新于',
+  'devops.historyLogs.auto': '每 5 秒刷新',
+  'devops.historyLogs.find': '查找文件、Pod、批次或节点',
+  'devops.historyLogs.clear': '清空选择',
+  'devops.historyLogs.batchLimit': '每次最多 20 份 / 500 MiB',
+  'devops.historyLogs.batch': '打包下载',
+  'devops.historyLogs.results': '筛选结果 {count} 条',
+  'devops.historyLogs.preview': '预览',
+  'devops.historyLogs.details': '详情',
+  'devops.historyLogs.prev': '上一条日志',
+  'devops.historyLogs.next': '下一条日志',
+  'devops.historyLogs.switch': '切换日志文件',
+  'devops.historyLogs.location': '文件位置与访问',
+  'devops.historyLogs.execution': 'Pod 与运行批次',
+  'devops.historyLogs.lifecycle': '容器状态与退出记录',
+  'devops.historyLogs.searchText': '在本段查找关键词，Enter 下一处',
+  'devops.historyLogs.folder': '展开执行历史',
+  'devops.historyLogs.fold': '收起执行历史',
   'devops.historyLogs.title': '历史日志',
   'devops.historyLogs.refresh': '刷新文件列表',
   'devops.historyLogs.help':

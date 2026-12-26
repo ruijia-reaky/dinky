@@ -1,0 +1,242 @@
+/*
+ *
+ *  Licensed to the Apache Software Foundation (ASF) under one or more
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ */
+
+.title,
+.toolbar,
+.navigator,
+.context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.title {
+  white-space: nowrap;
+}
+
+.refresh {
+  margin-right: 12px;
+}
+
+.list,
+.inspector {
+  position: absolute;
+  inset: 0;
+  padding: 18px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.list:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.toolbar {
+  justify-content: space-between;
+}
+
+.file,
+.pod {
+  display: block;
+  width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.file {
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  background: transparent;
+  display: flex;
+
+  > :first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  > :last-child {
+    flex-shrink: 0;
+  }
+  font: inherit;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.pod {
+  font-size: 12px;
+}
+
+.inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.position {
+  display: inline-block;
+  min-width: 62px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.picker {
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.context {
+  justify-content: space-between;
+  row-gap: 4px;
+  > :first-child {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+.tabs {
+  flex: 1 0 372px;
+  min-height: 0;
+
+  :global {
+    .ant-tabs-content-holder {
+      min-height: 0;
+    }
+    .ant-tabs-content {
+      height: 100%;
+    }
+    .ant-tabs-tabpane {
+      height: 100%;
+    }
+    .ant-tabs-tabpane {
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    .ant-tabs-nav {
+      margin-bottom: 12px;
+    }
+  }
+}
+
+.details {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  > :last-child {
+    grid-column: 1 / -1;
+  }
+  :global(.ant-descriptions-header) {
+    margin-bottom: 8px;
+  }
+  :global(.ant-descriptions-title) {
+    font-size: 14px;
+  }
+  :global(.ant-descriptions-view) table {
+    table-layout: fixed;
+  }
+}
+
+.reader {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+  height: 100%;
+  :global(.ant-spin-nested-loading) {
+    flex: 1 0 160px;
+    min-height: 0;
+  }
+  :global(.ant-spin-container) {
+    height: 100%;
+  }
+}
+
+@media (max-width: 980px) {
+  .details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list,
+  .inspector {
+    padding: 12px;
+  }
+  .tabs {
+    flex-basis: 435px;
+  }
+}
+
+@media (max-width: 660px) {
+  .navigator {
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .picker {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .refresh {
+    margin: 0;
+  }
+  .toolbar {
+    gap: 8px;
+  }
+  .title {
+    gap: 4px;
+    font-size: 14px;
+  }
+  .tabs {
+    flex-basis: 560px;
+  }
+}
+
+@media (max-width: 840px) {
+  .updated {
+    display: none;
+  }
+  .context {
+    gap: 4px;
+  }
+  .inspector {
+    gap: 4px;
+    padding-block: 8px;
+  }
+  .tabs :global(.ant-tabs-tab) {
+    padding: 6px 0;
+  }
+  .reader {
+    gap: 8px;
+  }
+}
+
+@media (max-height: 540px) {
+  .tabs {
+    flex-basis: 290px;
+  }
+  .reader :global(.ant-spin-nested-loading) {
+    flex-basis: 180px;
+  }
+}
