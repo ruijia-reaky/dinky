@@ -20,6 +20,7 @@
 export enum SettingConfigKeyEnum {
   DINKY = 'Dinky',
   FLINK = 'Flink',
+  HISTORY_LOGS = 'HistoryLogs',
   MAVEN = 'Maven',
   DOLPHIN_SCHEDULER = 'DolphinScheduler',
   LDAP = 'LDAP',

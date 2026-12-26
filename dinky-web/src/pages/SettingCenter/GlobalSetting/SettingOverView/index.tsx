@@ -44,7 +44,9 @@ import { API_CONSTANTS } from '@/services/endpoints';
 import { PermissionConstants } from '@/types/Public/constants';
 import { BaseConfigProperties, Settings } from '@/types/SettingCenter/data';
 import { l } from '@/utils/intl';
+import { FileSearchOutlined } from '@ant-design/icons';
 import { ProCard } from '@ant-design/pro-components';
+import { HistoryLogConfig } from './HistoryLogConfig';
 import { memo, useEffect, useState } from 'react';
 import { ApprovalConfig } from '@/pages/SettingCenter/GlobalSetting/SettingOverView/ApprovalConfig';
 
@@ -146,6 +148,17 @@ const SettingOverView = () => {
         ),
         path: PermissionConstants.SETTING_GLOBAL_FLINK
       },
+      ...(access.isAdmin ? [{
+        key: SettingConfigKeyEnum.HISTORY_LOGS,
+        label: (
+          <TagAlignCenter>
+            <FileSearchOutlined style={{ fontSize: imgSize - 5 }} />
+            {l('sys.logs.title')}
+          </TagAlignCenter>
+        ),
+        children: activeKey === SettingConfigKeyEnum.HISTORY_LOGS ? <HistoryLogConfig /> : null,
+        path: undefined
+      }] : []),
       {
         key: SettingConfigKeyEnum.MAVEN,
         label: (

@@ -1,0 +1,12 @@
+kubernetes.namespace: flink-apps
+kubernetes.cluster-id: dinky-log-demo
+kubernetes.service-account: flink
+kubernetes.jobmanager.service-account: flink
+kubernetes.container.image: flink-offline:1.18.1-dinky130-run-batches
+kubernetes.container.image.pull-policy: Never
+kubernetes.rest-service.exposed.type: ClusterIP
+jobmanager.memory.process.size: 1024m
+taskmanager.memory.process.size: 1536m
+taskmanager.numberOfTaskSlots: 2
+parallelism.default: 2
+classloader.resolve-order: parent-first

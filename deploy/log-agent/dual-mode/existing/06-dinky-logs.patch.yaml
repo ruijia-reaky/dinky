@@ -1,0 +1,29 @@
+# Strategic merge only. Adjust the *existing* container name. Keep existing image, env, DB and volumes.
+# Requires the dual-mode Dinky build. Reuse the existing key source if configured.
+# Set the NFS server and path to match ../04-flink-logs-nfs.yaml.
+spec:
+  template:
+    spec:
+      containers:
+        - name: dinky
+          env:
+            - name: DINKY_JOBLOGS_INITIMAGE
+              value: flink-offline:1.18.1-dinky130-run-batches
+            - name: DINKY_JOBLOGS_INITPULLPOLICY
+              value: Never
+            - name: DINKY_LOG_SETTINGS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: dinky-log-settings-key
+                  key: DINKY_LOG_SETTINGS_KEY
+                  optional: false
+          volumeMounts:
+            - name: flink-logs-readonly
+              mountPath: /mnt/flink-logs
+              readOnly: true
+      volumes:
+        - name: flink-logs-readonly
+          nfs:
+            server: nfs.example.invalid
+            path: /exports/flink-logs
+            readOnly: true

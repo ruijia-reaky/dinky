@@ -53,6 +53,8 @@ public class TenantInterceptor implements AsyncHandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, @NotNull HttpServletResponse response, @NotNull Object handler)
             throws Exception {
+        // A reused servlet thread must never lend a tenant to a request with no tenant cookie.
+        TenantContextHolder.clear();
         boolean isPass = false;
         Cookie[] cookies = request.getCookies();
         Opt<String> token = Opt.empty();

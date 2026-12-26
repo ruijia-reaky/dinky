@@ -25,7 +25,9 @@ import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
+import lombok.ToString;
 
 /** Historical log access is opt-in and independent of the live Flink REST endpoint. */
 @Data
@@ -33,6 +35,13 @@ import lombok.Data;
 @ConfigurationProperties(prefix = "dinky.job-logs")
 public class JobLogProperties {
     private boolean enabled;
+    private String mode = "AGENT";
+    // Deployment-controlled only. Never execute a user-provided task image with the full shared volume.
+    private String initImage = "flink-offline:1.18.1-dinky130-run-batches";
+    private String initPullPolicy = "IfNotPresent";
+    private String nfsMount = "/mnt/flink-logs";
+    private String nfsSubdir = "";
+    private String nfsClaim = "flink-logs";
     private String rootPath = "/data/flink-logs";
     private String directoryTemplate = "{app}/{uid}_{pod}";
     private int connectTimeoutMs = 2000;
@@ -45,12 +54,16 @@ public class JobLogProperties {
         private boolean enabled;
         private String scheme = "http";
         private int port = 18090;
+        @JsonIgnore
+        @ToString.Exclude
         private String token;
     }
 
     @Data
     public static class Agent {
         private String url;
+        @JsonIgnore
+        @ToString.Exclude
         private String token;
     }
 }

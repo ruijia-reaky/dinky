@@ -1,0 +1,17 @@
+# Optional strategic merge patch for Dinky. Same export as 04-flink-logs-nfs.yaml.
+# The Flink PVC belongs to flink-apps, so Dinky mounts NFS directly and read-only.
+spec:
+  template:
+    spec:
+      containers:
+        - name: dinky
+          volumeMounts:
+            - name: flink-logs-readonly
+              mountPath: /mnt/flink-logs
+              readOnly: true
+      volumes:
+        - name: flink-logs-readonly
+          nfs:
+            server: nfs.example.invalid
+            path: /exports/flink-logs
+            readOnly: true

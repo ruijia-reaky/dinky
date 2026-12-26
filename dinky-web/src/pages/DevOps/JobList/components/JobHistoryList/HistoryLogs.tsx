@@ -20,10 +20,13 @@
 import { getData } from '@/services/api';
 import { API_CONSTANTS } from '@/services/endpoints';
 import { l } from '@/utils/intl';
-import { Alert, Button, Checkbox, Descriptions, Drawer, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Checkbox, Descriptions, Drawer, Input, Segmented, Space, Table, Tag, Typography, message } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import LogReader from './LogReader';
+
 type LogFile = {
+  fileId?: string;
   name: string;
   size: number;
   modified: number;
@@ -38,30 +41,23 @@ type LogPod = {
   podName: string;
   podUid: string;
   hostLogDir: string;
+  storageMode?: 'AGENT' | 'NFS';
   files: LogFile[];
   accessStatus: string;
   lifecycleJson?: string;
   lastSeen?: string;
 };
 
-type ExecutionObservation = {
-  savedJobId?: string;
-  savedStatus?: string;
-  applicationId?: string;
-  status: string;
-  checkedAt: string;
-  jobs: { jid: string; name: string; state: string; startedAt: number }[];
+const byteText = (n: number) => {
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n < 1024) return `${n} B`;
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  const unit = Math.min(Math.floor(Math.log2(n) / 10), units.length - 1);
+  return `${(n / 1024 ** unit).toFixed(2)} ${units[unit]}`;
 };
-const observationLabels: Record<string, string> = {
-  MATCHED: '当前 Application 中仍存在原 Job ID',
-  JOB_ID_CHANGED: '检测到新执行：当前 Job ID 与原执行不同',
-  MULTIPLE_JOBS: '原 Job ID 已不在当前列表中，Application 包含多个作业，需人工核对',
-  NO_JOBS: '当前 Application 未返回作业，原执行终态不能据此确认',
-  APPLICATION_UNVERIFIED: '无法确认当前 Application 与原执行属于同一部署，未关联新作业',
-  UNAVAILABLE: '当前执行状态暂不可查询，保留原执行状态',
-  UNSUPPORTED: '该模式未启用当前执行查询'
-};
+type Exit = { exitCode?: number; reason?: string; signal?: number; message?: string; startedAt?: string; finishedAt?: string };
 type Lifecycle = {
+  reason?: string;
   present?: boolean;
   deleting?: boolean;
   phase?: string;
@@ -81,14 +77,15 @@ type Lifecycle = {
     restartCount?: number;
     state?: {
       running?: { startedAt?: string };
-      terminated?: { exitCode: number; reason?: string };
+      waiting?: { reason?: string; message?: string };
+      terminated?: Exit;
     };
-    lastState?: { terminated?: { exitCode: number; reason?: string; finishedAt?: string } };
+    lastState?: { terminated?: Exit };
   }[];
 };
 const lifecycle = (pod: LogPod): Lifecycle => {
   try {
-    return JSON.parse(pod.lifecycleJson ?? '{}');
+    return JSON.parse(pod.lifecycleJson ?? '{}') ?? {};
   } catch {
     return {};
   }
@@ -138,10 +135,80 @@ const fileState = (_pod: LogPod, file?: LogFile) => {
   return file.name.endsWith('.out') ? '标准输出' : '主日志';
 };
 
+type LogRow = { pod: LogPod; file?: LogFile };
+type FileRow = { pod: LogPod; file: LogFile };
+const rowId = ({ pod, file }: LogRow) =>
+  JSON.stringify([pod.id, file?.name, file?.fileId ?? file?.runId]);
+const readable = (row: LogRow): row is FileRow =>
+  !!row.file && row.pod.accessStatus === 'AVAILABLE';
+const unreachable = (pod: LogPod) =>
+  ['UNAVAILABLE', 'ADDRESS_MISSING'].includes(pod.accessStatus);
+const storage = (pod: LogPod) => pod.storageMode === 'NFS' ? 'NFS' : 'Agent';
+const readMode = (row: LogRow) => {
+  if (readable(row)) return l('sys.logs.readable');
+  if (row.pod.storageMode === 'NFS' && unreachable(row.pod)) return l('sys.logs.nfsOffline');
+  return l(`devops.historyLogs.status.${row.pod.accessStatus}`);
+};
+const fileParams = (file: LogFile) => ({
+  fileName: file.name,
+  fileId: file.fileId || undefined
+});
+const downloadFile = ({ pod, file }: FileRow) => {
+  const params = new URLSearchParams();
+  Object.entries(fileParams(file)).forEach(([k, v]) => { if (v) params.set(k, v); });
+  const link = document.createElement('a');
+  link.download = file.name;
+  link.href = `${API_CONSTANTS.JOB_LOG_FILES}/${pod.id}/download?${params.toString()}`;
+  link.click();
+};
+
+const exitDetails = (exit?: Exit) => {
+  if (!exit) return '无已采集证据';
+  const color = exit.exitCode === 0 ? 'success' : exit.exitCode == null ? 'default' : 'error';
+  return (
+    <Space direction='vertical' size={2}>
+      <Space wrap>
+        <Tag color={color}>退出码 {exit.exitCode ?? '未知'}</Tag>
+        {exit.reason}
+        {!!exit.signal && <Tag>信号 {exit.signal}</Tag>}
+      </Space>
+      {exit.startedAt && <span>启动于 {new Date(exit.startedAt).toLocaleString()}</span>}
+      {exit.finishedAt && <span>退出于 {new Date(exit.finishedAt).toLocaleString()}</span>}
+      {exit.message && <Typography.Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap' }}
+        ellipsis={{ rows: 3, expandable: true }}>{exit.message}</Typography.Paragraph>}
+    </Space>
+  );
+};
+
+const batchLimit = 500 * 1024 * 1024;
+const downloadBatch = async (files: FileRow[], instanceId: number) => {
+  // TenantInterceptor reads both dinky-token and tenantId from same-origin cookies.
+  const response = await fetch(`${API_CONSTANTS.JOB_LOG_FILES}/batch`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(files.map(({ pod, file }) => ({
+      id: pod.id, ...fileParams(file)
+    })))
+  });
+  if (response.status === 401 || response.status === 403 || response.redirected) throw new Error('AUTH');
+  if (response.status === 413) throw new Error('TOO_LARGE');
+  const kind = response.headers.get('Content-Type') ?? '';
+  if (!response.ok || !/application\/(zip|x-zip-compressed|octet-stream)/i.test(kind)) {
+    throw new Error('ZIP unavailable');
+  }
+  const href = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.download = `flink-logs-${instanceId}.zip`;
+  link.href = href;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(href), 60000);
+};
+
 const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () => void }) => {
+  const [opened, setOpened] = useState<FileRow>();
   const [detail, setDetail] = useState<{ pod: LogPod; file?: LogFile }>();
   const [pods, setPods] = useState<LogPod[]>([]);
-  const [execution, setExecution] = useState<ExecutionObservation>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -155,14 +222,6 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
       if (!silent) setLoading(true);
       setFailed(false);
       try {
-        try {
-          const observed = await getData(`${API_CONSTANTS.JOB_LOG_FILES}/execution`, {
-            jobInstanceId: instanceId
-          });
-          setExecution(observed.data);
-        } catch {
-          setExecution(undefined);
-        }
         const response = await getData(API_CONSTANTS.JOB_LOG_FILES, { jobInstanceId: instanceId });
         setPods(response.data ?? []);
         setRefreshedAt(Date.now());
@@ -181,21 +240,55 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
   }, [load]);
 
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh || opened || detail) return;
     const timer = window.setInterval(() => {
-      void load(true);
+      if (!document.hidden) void load(true);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, load]);
+  }, [autoRefresh, load, opened, detail]);
 
-  const rows = pods.flatMap((pod) =>
+  const rows: LogRow[] = pods.flatMap((pod) =>
     (pod.files?.length ? pod.files : [undefined]).map((file) => ({ pod, file }))
   );
+
+  const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
+  const [saving, setSaving] = useState(false);
+  const selected = rows.filter(readable).filter((row) => selectedKeys.includes(rowId(row)));
+  const sum = (list: FileRow[]) => list.reduce((n, { file }) => n + file.size, 0);
+  const bytes = sum(selected);
+  const overLimit = selected.length > 20 || bytes > batchLimit;
+  const available = rows.filter(readable);
+  const offline = pods.filter(unreachable).length;
+  const query = search.trim().toLowerCase();
+  const filtered = rows.filter(({ pod, file }) => {
+    if (filter === 'readable' && !readable({ pod, file })) return false;
+    if (filter === 'unreachable' && !unreachable(pod)) return false;
+    if (filter === 'abnormal' && !runState(pod, file).includes('异常退出') && !podState(pod).includes('异常退出')) return false;
+    return !query || [pod.podName, pod.hostIp, pod.nodeName, pod.podUid, file?.name, file?.runId]
+      .some((v) => v?.toLowerCase().includes(query));
+  });
+
+  const saveSelection = async () => {
+    if (saving || !selected.length || overLimit) return;
+    setSaving(true);
+    try {
+      await downloadBatch(selected, instanceId);
+    } catch (e) {
+      const code = e instanceof Error ? e.message : '';
+      message.error(code === 'AUTH' ? '请检查登录状态与当前租户的访问权限。' :
+        code === 'TOO_LARGE' ? '文件总量超过 500 MiB，请分批下载。' :
+          '打包下载失败，请刷新列表确认文件仍然可读，并检查打包大小。');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <Drawer
       open
-      width='min(1120px, 100vw)'
+      width='min(1560px, 100vw)'
       title={`${l('devops.historyLogs.title')} #${instanceId}`}
       onClose={onClose}
       extra={
@@ -209,7 +302,7 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
             checked={autoRefresh}
             onChange={(event) => setAutoRefresh(event.target.checked)}
           >
-            每 5 秒刷新
+            每 5 秒刷新列表
           </Checkbox>
           <Button onClick={() => void load()} loading={loading}>
             {l('devops.historyLogs.refresh')}
@@ -218,65 +311,86 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
       }
     >
       <Space direction='vertical' size='middle' style={{ width: '100%' }}>
-        <Alert type='info' showIcon message={l('devops.historyLogs.help')} />
-        <Alert
-          type='info'
-          showIcon
-          message='按 Pod UID + UTC 启动时间 + 随机 ID 区分运行批次，轮转文件归属原批次。Pod 内编号按仍保留的批次排序；旧日志不推测重启顺序。退出状态来自已采集的 Kubernetes 证据。'
-        />
-        <Alert
-          type={
-            execution?.status === 'JOB_ID_CHANGED' || execution?.status === 'MULTIPLE_JOBS'
-              ? 'warning'
-              : 'info'
-          }
-          showIcon
-          message={
-            execution
-              ? (observationLabels[execution.status] ?? execution.status)
-              : '当前执行状态查询失败'
-          }
-          description={
-            execution && (
-              <Space direction='vertical' style={{ width: '100%', overflowWrap: 'anywhere' }}>
-                <Typography.Text copyable>
-                  原执行 Job ID：{execution.savedJobId ?? '-'}（{execution.savedStatus ?? '-'}）
-                </Typography.Text>
-                {execution.jobs.map((job) => (
-                  <Typography.Text copyable key={job.jid}>
-                    当前 Application 作业：{job.jid} · {job.state} · {job.name} · 启动于{' '}
-                    {new Date(job.startedAt).toLocaleString()}
-                  </Typography.Text>
-                ))}
-                <Typography.Text type='secondary'>
-                  原执行记录及日志归属保持不变。新 ID 不代表已从原 checkpoint
-                  恢复；多作业列表不自动推断对应关系。采集于{' '}
-                  {new Date(execution.checkedAt).toLocaleString()}
-                </Typography.Text>
-              </Space>
-            )
-          }
-        />
         {failed && <Alert type='error' showIcon message={l('devops.historyLogs.failed')} />}
-        <Table
+
+        <Space wrap size='middle'>
+          <Typography.Text strong>本执行实例</Typography.Text>
+          <span>{pods.length} 个 Pod</span>
+          <span>{l('sys.logs.availableBytes', '', { count: available.length, size: byteText(sum(available)) })}</span>
+          {offline > 0 && (
+            <Tag color='orange'>
+              {l('sys.logs.offline', '', { count: offline })}
+            </Tag>
+          )}
+        </Space>
+        <Space wrap>
+          <Segmented options={['all', 'readable', 'unreachable', 'abnormal'].map((value) => ({
+              value, label: l(`sys.logs.${value}`)
+            }))} value={filter}
+            onChange={(v) => setFilter(String(v))} />
+          <Input allowClear placeholder='查找文件、Pod、批次或节点' style={{width: 235}}
+            value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Button type='primary' loading={saving} disabled={!selected.length || overLimit}
+            onClick={saveSelection}>打包下载 {selected.length ? `(${selected.length})` : ''}</Button>
+          {selectedKeys.length > 0 && <Button type='link' onClick={() => setSelectedKeys([])}>清空选择</Button>}
+          <Typography.Text type={overLimit ? 'danger' : 'secondary'}>
+            {selected.length ? `已选 ${byteText(bytes)} · ` : ''}每次最多 20 份 / 500 MiB
+          </Typography.Text>
+        </Space>
+        <Table<LogRow>
           loading={loading}
-          dataSource={rows}
-          rowKey={({ pod, file }) => `${pod.id}/${file?.name ?? ''}`}
-          pagination={{ pageSize: 10 }}
-          scroll={{ x: 1070 }}
-          locale={{ emptyText: l('devops.historyLogs.empty') }}
+          dataSource={filtered}
+          rowKey={rowId}
+          rowSelection={{
+            selectedRowKeys: selected.map(rowId),
+            preserveSelectedRowKeys: true,
+            onChange: (keys) => setSelectedKeys(keys),
+            getCheckboxProps: (row) => ({ disabled: !readable(row) })
+          }}
+          pagination={{ pageSize: 10, showSizeChanger: false }}
+          size='small'
+          scroll={{ x: 1460, scrollToFirstRowOnChange: false }}
+          locale={{ emptyText: rows.length ? '没有符合条件的日志' : l('devops.historyLogs.empty') }}
           columns={[
             {
+              title: '角色',
+              width: 78,
+              filters: ['JM', 'TM'].map((value) => ({ text: value, value })),
+              onFilter: (value, row) => row.pod.role === value,
+              render: (_, { pod }) => <Tag color={pod.role === 'JM' ? 'blue' : 'cyan'}>{pod.role}</Tag>
+            },
+            {
+              title: l('sys.logs.storage'),
+              width: 105,
+              filters: ['Agent', 'NFS'].map((value) => ({ text: value, value })),
+              onFilter: (value, row) => storage(row.pod) === value,
+              render: (_, row) => <Tag>{storage(row.pod)}</Tag>
+            },
+            {
+              title: '文件 / Pod',
+              width: 300,
+              render: (_, row) => (
+                <div style={{ maxWidth: 282 }}>
+                  <Typography.Paragraph style={{margin: 0}} ellipsis={{tooltip: row.file?.name}}>
+                    {readable(row) ? <Typography.Link onClick={() => setOpened(row)}>{row.file.name}</Typography.Link> : row.file?.name || '无可用文件'}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph style={{margin: 0}} ellipsis={{tooltip: row.pod.podName}} type='secondary'>
+                    {row.pod.podName}
+                  </Typography.Paragraph>
+                </div>
+              )
+            },
+            {
               title: '运行批次（Pod 内）',
-              width: 210,
+              width: 175,
               sorter: (a, b) => (a.file?.runStarted ?? 0) - (b.file?.runStarted ?? 0),
               defaultSortOrder: 'descend',
               render: (_, { pod, file }) =>
-                file?.runId ? (
+                file?.runId && file.runStarted ? (
                   <Space direction='vertical'>
                     <Typography.Text>
                       第 {runNumber(pod, file)} 次启动 ·{' '}
-                      {new Date(file.runStarted!).toLocaleString()}
+                      {new Date(file.runStarted).toLocaleString()}
                     </Typography.Text>
                   </Space>
                 ) : (
@@ -285,13 +399,13 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
             },
             {
               title: '批次状态',
-              width: 190,
+              width: 170,
               filters: ['本次运行', '异常退出', '正常退出', '历史运行', '批次未知'].map((text) => ({
                 text,
                 value: text
               })),
               onFilter: (value, row) => runState(row.pod, row.file).includes(String(value)),
-              render: (_, { pod, file }) => <Tag>{runState(pod, file)}</Tag>
+              render: (_, { pod, file }) => <Tag style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{runState(pod, file)}</Tag>
             },
             {
               title: '日志类型',
@@ -308,38 +422,34 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
               width: 170,
               render: (_, { file }) => (file ? new Date(file.modified).toLocaleString() : '-')
             },
-            { title: l('devops.historyLogs.role'), width: 60, render: (_, row) => row.pod.role },
+
             {
               title: l('devops.historyLogs.size'),
               width: 90,
-              render: (_, { file }) => (file ? `${(file.size / 1024 / 1024).toFixed(2)} MB` : '-')
+              render: (_, { file }) => (file ? byteText(file.size) : '-')
             },
             {
               title: l('devops.historyLogs.status'),
-              width: 110,
-              render: (_, { pod }) => (
-                <Tag color={pod.accessStatus === 'AVAILABLE' ? 'green' : 'default'}>
-                  {l(`devops.historyLogs.status.${pod.accessStatus}`)}
-                </Tag>
+              width: 135,
+              render: (_, row) => (
+                <Tag color={readable(row) ? 'green' : unreachable(row.pod) ? 'orange' : 'default'}
+                    style={{ whiteSpace: 'normal' }}>{readMode(row)}</Tag>
               )
             },
             {
               title: l('global.table.operate'),
-              width: 120,
+              width: 148,
               fixed: 'right',
-              render: (_, { pod, file }) => (
+              render: (_, row) => (
                 <Space>
-                  {file && pod.accessStatus === 'AVAILABLE' && (
-                    <Typography.Link
-                      href={`${API_CONSTANTS.JOB_LOG_FILES}/${pod.id}/download?fileName=${encodeURIComponent(file.name)}`}
-                    >
-                      {l('devops.historyLogs.download')}
-                    </Typography.Link>
-                  )}
+                  {readable(row) && <>
+                    <Typography.Link onClick={() => setOpened(row)}>预览</Typography.Link>
+                    <Typography.Link onClick={() => downloadFile(row)}>{l('devops.historyLogs.download')}</Typography.Link>
+                  </>}
                   <Button
                     type='link'
                     style={{ padding: 0 }}
-                    onClick={() => setDetail({ pod, file })}
+                    onClick={() => setDetail(row)}
                   >
                     详情
                   </Button>
@@ -349,6 +459,24 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
           ]}
         />
       </Space>
+
+      {opened && (
+        <Drawer open width='min(1140px, 100vw)' title='日志查看' onClose={() => setOpened(undefined)}
+          extra={<Button onClick={() => downloadFile(opened)}>下载文件</Button>}>
+          <Space direction='vertical' size={4} style={{width: '100%'}}>
+            <Typography.Text strong copyable style={{overflowWrap: 'anywhere'}}>{opened.file.name}</Typography.Text>
+            <Space wrap>
+              <Tag>{opened.pod.role}</Tag>
+              <Tag>{storage(opened.pod)}</Tag>
+              <Typography.Text type='secondary'>{readMode(opened)}</Typography.Text>
+              <Typography.Text type='secondary'>{opened.pod.podName}</Typography.Text>
+            </Space>
+          </Space>
+          <div style={{ marginTop: 16 }}>
+            <LogReader id={opened.pod.id} {...fileParams(opened.file)} />
+          </div>
+        </Drawer>
+      )}
       <Drawer
         open={!!detail}
         title='日志详情'
@@ -358,11 +486,13 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
         {detail &&
           (() => {
             const pod = pods.find((item) => item.id === detail.pod.id) ?? detail.pod;
-            const file = pod.files.find((item) => item.name === detail.file?.name) ?? detail.file;
+            const file = pod.files?.find((item) => rowId({pod, file: item}) === rowId(detail)) ?? detail.file;
             const container = lifecycle(pod).containers?.find(
               (c) => c.name === 'flink-main-container'
             );
             const previous = container?.lastState?.terminated;
+            const current = container?.state;
+            const evidence = lifecycle(pod);
             const text = (value?: string) =>
               value ? (
                 <Typography.Text copyable style={{ wordBreak: 'break-all' }}>
@@ -380,6 +510,9 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
                 size='small'
                 items={[
                   { key: 'role', label: '进程类型', children: pod.role },
+                  { key: 'podReason', label: 'Pod 状态原因', children: evidence.reason ?? '—' },
+                  { key: 'waiting', label: '容器等待原因', children: [current?.waiting?.reason, current?.waiting?.message].filter(Boolean).join(' · ') || '—' },
+                  { key: 'exit', label: '当前容器退出', children: exitDetails(current?.terminated) },
                   { key: 'run', label: '运行批次 ID', children: text(file?.runId) },
                   {
                     key: 'start',
@@ -401,12 +534,13 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
                   },
                   { key: 'pod', label: 'Pod 名称', children: text(pod.podName) },
                   { key: 'uid', label: 'Pod UID', children: text(pod.podUid) },
-                  { key: 'directory', label: '宿主机日志目录', children: text(pod.hostLogDir) },
+                  { key: 'storage', label: l('sys.logs.storage'), children: storage(pod) },
+                  { key: 'directory', label: l(pod.storageMode === 'NFS' ? 'sys.logs.nfsDir' : 'devops.historyLogs.directory'), children: text(pod.hostLogDir) },
                   { key: 'file', label: '日志文件', children: text(file?.name) },
                   {
                     key: 'path',
-                    label: '完整日志路径',
-                    children: text(file ? `${pod.hostLogDir}/${file.name}` : undefined)
+                    label: l(pod.storageMode === 'NFS' ? 'sys.logs.nfsPath' : 'sys.logs.agentPath'),
+                    children: text(file && pod.hostLogDir ? `${pod.hostLogDir}/${file.name}` : undefined)
                   },
                   { key: 'podState', label: 'Pod 当前状态', children: podState(pod) },
                   {
@@ -427,10 +561,8 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
                   },
                   {
                     key: 'previous',
-                    label: '最近一次退出',
-                    children: previous
-                      ? `${previous.exitCode === 0 ? '正常退出' : '异常退出'} (${previous.exitCode} / ${previous.reason ?? ''}) ${previous.finishedAt ?? ''}`
-                      : '无已采集证据'
+                    label: '上次容器退出',
+                    children: exitDetails(previous)
                   },
                   { key: 'seen', label: '最近采集时间', children: pod.lastSeen ?? '-' },
                   {
@@ -446,7 +578,7 @@ const HistoryLogs = ({ instanceId, onClose }: { instanceId: number; onClose: () 
                   {
                     key: 'access',
                     label: '访问状态',
-                    children: l(`devops.historyLogs.status.${pod.accessStatus}`)
+                    children: readMode({ pod, file })
                   }
                 ]}
               />

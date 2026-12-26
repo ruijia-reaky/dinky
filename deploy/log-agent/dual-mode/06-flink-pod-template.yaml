@@ -1,0 +1,10 @@
+# Dinky Flink Pod template for new JM and TM Pods. Do not apply as a standalone Pod.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: flink-pod-template
+  annotations:
+    dinky.apache.org/job-logs: "managed"
+spec:
+  containers:
+    - name: flink-main-container

@@ -50,6 +50,8 @@ public class JobLogPod {
     private String hostIp;
     private String relativeDir;
     private String hostLogDir;
+    private String storageMode;
+    private String storageSubdir;
 
     @JsonIgnore
     private String filesJson;
@@ -73,5 +75,6 @@ public class JobLogPod {
         private long modified;
         private String runId;
         private Long runStarted;
+        private String fileId;
     }
 }

@@ -78,6 +78,7 @@ import org.dinky.mapper.TaskMapper;
 import org.dinky.mybatis.service.impl.SuperServiceImpl;
 import org.dinky.service.AlertGroupService;
 import org.dinky.service.ClusterConfigurationService;
+import org.dinky.service.JobLogPodTemplate;
 import org.dinky.service.ClusterInstanceService;
 import org.dinky.service.DataBaseService;
 import org.dinky.service.FragmentVariableService;
@@ -155,6 +156,7 @@ public class TaskServiceImpl extends SuperServiceImpl<TaskMapper, Task> implemen
     private final SavepointsService savepointsService;
     private final ClusterInstanceService clusterInstanceService;
     private final ClusterConfigurationService clusterCfgService;
+    private final JobLogPodTemplate logPodTemplate;
     private final DataBaseService dataBaseService;
     private final JobInstanceService jobInstanceService;
     private final AlertGroupService alertGroupService;
@@ -247,6 +249,9 @@ public class TaskServiceImpl extends SuperServiceImpl<TaskMapper, Task> implemen
             flinkClusterCfg.getAppConfig().setUserJarParas(buildParams(config.getTaskId()));
             flinkClusterCfg.getAppConfig().setUserJarMainAppClass(CommonConstant.DINKY_APP_MAIN_CLASS);
             config.buildGatewayConfig(flinkClusterCfg);
+            if (GatewayType.get(task.getType()).isKubernetesApplicationMode()) {
+                logPodTemplate.configure(config.getGatewayConfig());
+            }
             config.setClusterId(null);
         } else if (GatewayType.LOCAL.equalsValue(task.getType())) {
             config.setClusterId(null);

@@ -41,6 +41,10 @@ def safe_path(root, relative, is_file=False):
 RUN_NAME = re.compile(r"^flink-run-(\d{8}T\d{9}Z)-([a-f0-9-]{36})-")
 
 
+def file_id(details):
+    return "%x-%x" % (details.st_dev, details.st_ino)
+
+
 def run_metadata(name):
     match = RUN_NAME.match(name)
     if not match:
@@ -97,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             path = os.path.join(directory, name)
             details = os.lstat(path)
             if stat.S_ISREG(details.st_mode):
-                result.append({"name": name, "size": details.st_size,
+                result.append({"name": name, "size": details.st_size, "fileId": file_id(details),
                                "modified": int(details.st_mtime * 1000), **run_metadata(name)})
             if len(result) >= 10000:
                 break
@@ -123,7 +127,29 @@ class Handler(BaseHTTPRequestHandler):
             if not stat.S_ISREG(details.st_mode):
                 raise ValueError("Not a regular file")
             remaining = details.st_size
-            self.send_response(200)
+            size = remaining
+            requested = self.headers.get("Range")
+            if requested and size:
+                match = re.fullmatch(r"bytes=(\d{0,19})-(\d{0,19})", requested)
+                if not match or not any(match.groups()):
+                    self.send_error(400)
+                    return
+                first, last = match.groups()
+                start = int(first) if first else max(0, size - int(last))
+                end = min(size - 1, int(last)) if first and last else size - 1
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", "bytes */%d" % size)
+                    self.end_headers()
+                    return
+                source.seek(start)
+                remaining = end - start + 1
+                self.send_response(206)
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+            else:
+                self.send_response(200)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", '"%s"' % file_id(details))
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(remaining))
             self.send_header("Cache-Control", "no-store")

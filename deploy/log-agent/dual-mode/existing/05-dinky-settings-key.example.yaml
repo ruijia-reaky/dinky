@@ -1,0 +1,10 @@
+# Populate stringData only in the cluster editor before first use. Never replace an existing key.
+# Use a single line of standard Base64 for 32 random bytes. This is NOT the Agent token.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dinky-log-settings-key
+  namespace: dinky-system
+type: Opaque
+stringData:
+  DINKY_LOG_SETTINGS_KEY: ""
